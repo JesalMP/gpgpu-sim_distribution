@@ -1470,7 +1470,30 @@ void gpgpu_sim::gpu_print_stat(unsigned long long streamID) {
   printf("gpu_tot_sim_insn = %lld\n", gpu_tot_sim_insn + gpu_sim_insn);
   printf("gpu_tot_ipc = %12.4f\n", (float)(gpu_tot_sim_insn + gpu_sim_insn) /
                                        (gpu_tot_sim_cycle + gpu_sim_cycle));
-  printf("icc_merges = %llu\n", m_shader_stats->icc_merges);
+    printf("icc_merges = %llu\n",
+         m_shader_stats->icc_merges);
+
+  printf("icc_fanouts = %llu\n",
+         m_shader_stats->icc_fanouts);
+
+  printf("icc_eligible_requests = %llu\n",
+         m_shader_stats->icc_eligible_requests);
+
+  printf("icc_leader_allocations = %llu\n",
+         m_shader_stats->icc_leader_allocations);
+
+  printf("icc_full_bypasses = %llu\n",
+         m_shader_stats->icc_full_bypasses);
+
+  printf("icc_same_sm_merges = %llu\n",
+         m_shader_stats->icc_same_sm_merges);
+
+  printf("icc_cross_sm_merges = %llu\n",
+         m_shader_stats->icc_cross_sm_merges);
+
+  printf("icc_max_occupancy = %llu\n",
+         m_shader_stats->icc_max_occupancy);
+
   printf("gpu_tot_issued_cta = %lld\n",
          gpu_tot_issued_cta + m_total_cta_launched);
   printf("gpu_occupancy = %.4f%% \n", gpu_occupancy.get_occ_fraction() * 100);

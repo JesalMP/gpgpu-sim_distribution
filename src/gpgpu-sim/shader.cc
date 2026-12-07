@@ -4949,17 +4949,27 @@ bool sst_simt_core_cluster::SST_injection_buffer_full(unsigned size, bool write,
 std::unordered_map<mem_fetch *, std::vector<mem_fetch *>> m_icc_waiters;
 
 bool simt_core_cluster::icc_try_merge(mem_fetch *mf) {
-  new_addr_type block_addr = icc_block_addr(mf->get_addr());
+  const new_addr_type block_addr = icc_block_addr(mf->get_addr());
   auto it = m_icc_buffer.find(block_addr);
-  if (it == m_icc_buffer.end()) return false;
-  // Found a pending request for the same cache line
+
+  if (it == m_icc_buffer.end()) {
+    return false;
+  }
+
   mem_fetch *leader = it->second;
+
+  // Compare the incoming request's SM with the original leader's SM.
+  if (leader->get_sid() == mf->get_sid()) {
+    ++m_stats->icc_same_sm_merges;
+  } else {
+    ++m_stats->icc_cross_sm_merges;
+  }
+
   leader->add_merged_requester(mf->get_sid(), mf->get_wid());
-  // Free the redundant mem_fetch (the leader will carry the reply)
-  // But keep a back-pointer so the reply can be delivered
-  // We need to store the full mf for the return-path fan-out
-  // so instead of freeing, store it in a side table keyed by leader
+
+  // Keep the original request alive for reply fanout.
   m_icc_waiters[leader].push_back(mf);
+
   return true;
 }
 
@@ -4990,17 +5000,37 @@ new_addr_type simt_core_cluster::icc_block_addr(new_addr_type addr) const {
 extern unsigned long long my_coalesced_flit_counter;
 
 void simt_core_cluster::icnt_inject_request_packet(class mem_fetch *mf) {
-  // Only coalesce read requests (not writes, not atomics)
+    // Preserve the existing eligibility rule: non-write, non-atomic requests.
   if (m_config->icc_enabled && !mf->get_is_write() && !mf->isatomic()) {
+    ++m_stats->icc_eligible_requests;
+
+    // Search first: an existing leader can accept a merge even when full.
     if (icc_try_merge(mf)) {
-      // Merged into existing in-flight request; don't inject to NoC
-      m_stats->icc_merges++;  // new stat counter
-      my_coalesced_flit_counter += mf->get_ctrl_size(); // Approximate saved flits
+      ++m_stats->icc_merges;
+
+      // Existing legacy counter: this accumulates control bytes.
+      my_coalesced_flit_counter += mf->get_ctrl_size();
+
+      // The merged request does not enter the NoC.
       return;
     }
-    // No match — add to ICCB as new entry, then inject
-    new_addr_type block_addr = icc_block_addr(mf->get_addr());
-    m_icc_buffer[block_addr] = mf;
+
+    // Lookup missed. Allocate a leader only if an entry is available.
+    if (m_icc_buffer.size() < m_config->icc_buffer_size) {
+      const new_addr_type block_addr = icc_block_addr(mf->get_addr());
+
+      m_icc_buffer.emplace(block_addr, mf);
+      ++m_stats->icc_leader_allocations;
+
+      const unsigned long long occupancy = m_icc_buffer.size();
+
+      if (occupancy > m_stats->icc_max_occupancy) {
+        m_stats->icc_max_occupancy = occupancy;
+      }
+    } else {
+      // Full-table miss: inject normally without tracking a new leader.
+      ++m_stats->icc_full_bypasses;
+    }
   }
   // Original injection path (unchanged)
   update_icnt_stats(mf);
@@ -5122,13 +5152,15 @@ void simt_core_cluster::icnt_cycle() {
     assert(mf->get_tpc() == m_cluster_id);
     assert(mf->get_type() == READ_REPLY || mf->get_type() == WRITE_ACK);
 
-    // ICC: remove from ICCB now that reply has arrived
+        // Only the tracked leader's own reply may remove its table entry.
     if (m_config->icc_enabled) {
-      new_addr_type block_addr = icc_block_addr(mf->get_addr());
-      m_icc_buffer.erase(block_addr);
+      const new_addr_type block_addr = icc_block_addr(mf->get_addr());
+      auto it = m_icc_buffer.find(block_addr);
 
-      // Fan-out to merged waiters
-      icc_fanout_reply(mf);
+      if (it != m_icc_buffer.end() && it->second == mf) {
+        m_icc_buffer.erase(it);
+        icc_fanout_reply(mf);
+      }
     }
 
     // The packet size varies depending on the type of request:

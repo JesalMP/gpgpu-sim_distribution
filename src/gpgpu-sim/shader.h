@@ -1886,6 +1886,7 @@ class shader_core_config : public core_config {
 
   bool icc_enabled;
   unsigned icc_buffer_size;
+  
 
   bool gpgpu_dwf_reg_bankconflict;
 
@@ -2066,8 +2067,20 @@ struct shader_core_stats_pod {
   long *n_simt_to_mem;  // Interconnect power stats
   long *n_mem_to_simt;
 
+  // Cumulative ICC event counters across all simulated clusters.
   unsigned long long icc_merges;
   unsigned long long icc_fanouts;
+
+  unsigned long long icc_eligible_requests;
+  unsigned long long icc_leader_allocations;
+  unsigned long long icc_full_bypasses;
+
+  // Classification relative to the original leader's SM.
+  unsigned long long icc_same_sm_merges;
+  unsigned long long icc_cross_sm_merges;
+
+  // Highest entry count observed in any individual cluster table.
+  unsigned long long icc_max_occupancy;
 };
 
 class shader_core_stats : public shader_core_stats_pod {
